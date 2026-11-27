@@ -4,9 +4,9 @@ A `hermes-agent` platform plugin (`hermex`) that posts sealed events to a hermex
 each turn boundary. Design: [hermex#490](https://github.com/uzairansaruzi/hermex/issues/490).
 Slice: [hermex#555](https://github.com/uzairansaruzi/hermex/issues/555).
 
-Install identifier the app sends: `https://github.com/uzairansaruzi/hermex-push.git/plugin`
+Install identifier the app sends: `https://github.com/yashiels/pocket-relay-push.git/plugin`
 (hermes-agent splits it at `.git/` into the clone URL and the `plugin` subdirectory). Enable
-with `hermes plugins enable hermex-push`, set `HERMEX_PUSH_RELAY_URL`, restart the gateway.
+with `hermes plugins enable hermex-push`, restart the gateway. The relay defaults to `https://relay.pocketrelay.dev`; set `HERMEX_PUSH_RELAY_URL` to override it.
 
 ## Fact checks (hermes-agent v0.21.2 = tag `v2026.9.11`, re-read at v0.21.3)
 
@@ -110,7 +110,7 @@ it. `preview_key` is base64 of 32 bytes. Both keys are generated on first use un
 `<hermes root>/plugin-data/hermex-push/{install_key,preview_key}` (mode 0600) and never rotated
 behind a paired device. They live outside the plugin's install directory so `hermes plugins
 update`, a forced reinstall or `remove` cannot unpair a phone; keys from the first release's
-location inside the install directory are migrated on first use. The route answers 409 while `HERMEX_PUSH_RELAY_URL` is unset.
+location inside the install directory are migrated on first use. The route uses `https://relay.pocketrelay.dev` when `HERMEX_PUSH_RELAY_URL` is unset and answers 409 if an invalid URL is configured.
 
 ## Capabilities
 
@@ -217,6 +217,6 @@ for fixes, minor for features) along with `plugin.yaml`, `pyproject.toml` and
 
 Hosts pick up a change with `hermes plugins update hermex-push` on hermes-agent 0.21.5 or later.
 Earlier versions cannot update a subdirectory install, so reinstall there with
-`hermes plugins install https://github.com/uzairansaruzi/hermex-push.git/plugin --force --enable`.
+`hermes plugins install https://github.com/yashiels/pocket-relay-push.git/plugin --force --enable`.
 Either way the pairing keys survive, and the change takes effect once the Hermes processes that
 run agents restart.

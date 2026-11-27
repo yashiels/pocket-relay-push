@@ -1,7 +1,7 @@
 import type { Device, NotificationEvent, ProgressEvent } from './contract';
 import type { Delivery, EndAlert } from './policy';
 
-export interface ApnsSecrets { APNS_KEY_ID: string; APNS_TEAM_ID: string; APNS_PRIVATE_KEY: string }
+export interface ApnsSecrets { APNS_KEY_ID: string; APNS_TEAM_ID: string; APNS_PRIVATE_KEY: string; APNS_HOST?: 'api.push.apple.com' | 'api.sandbox.push.apple.com' }
 /** `expiration` is the UNIX second until which APNs stores the push for an offline phone; 0 tries once and never stores. */
 export interface Push { token: string; topic: string; environment: Device['environment']; type: 'alert' | 'liveactivity'; priority: '5' | '10'; expiration: number; collapseId?: string; payload: object }
 export type SendResult = 'sent' | 'invalid-token' | 'retry' | 'rejected';
@@ -39,7 +39,7 @@ export class ApnsSender {
 
   async send(push: Push): Promise<SendResult> {
     try {
-      const response = await fetch(`https://${push.environment === 'sandbox' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com'}/3/device/${push.token}`, {
+      const response = await fetch(`https://${this.secrets.APNS_HOST ?? (push.environment === 'sandbox' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com')}/3/device/${push.token}`, {
         // workerd rejects redirect: 'error'; 'manual' never follows and a 3xx falls through to 'rejected'.
         method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000),
         headers: {
@@ -67,8 +67,9 @@ let shared: { secrets: ApnsSecrets; sender: ApnsSender } | undefined;
 /** Reuse provider tokens across installs in the same isolate, including concurrent fan-out. */
 export function senderFor(secrets: ApnsSecrets): ApnsSender {
   if (!shared || shared.secrets.APNS_KEY_ID !== secrets.APNS_KEY_ID ||
-    shared.secrets.APNS_TEAM_ID !== secrets.APNS_TEAM_ID || shared.secrets.APNS_PRIVATE_KEY !== secrets.APNS_PRIVATE_KEY) {
-    const credentials = { APNS_KEY_ID: secrets.APNS_KEY_ID, APNS_TEAM_ID: secrets.APNS_TEAM_ID, APNS_PRIVATE_KEY: secrets.APNS_PRIVATE_KEY };
+    shared.secrets.APNS_TEAM_ID !== secrets.APNS_TEAM_ID || shared.secrets.APNS_PRIVATE_KEY !== secrets.APNS_PRIVATE_KEY ||
+    shared.secrets.APNS_HOST !== secrets.APNS_HOST) {
+    const credentials = { APNS_KEY_ID: secrets.APNS_KEY_ID, APNS_TEAM_ID: secrets.APNS_TEAM_ID, APNS_PRIVATE_KEY: secrets.APNS_PRIVATE_KEY, APNS_HOST: secrets.APNS_HOST };
     shared = { secrets: credentials, sender: new ApnsSender(credentials) };
   }
   return shared.sender;

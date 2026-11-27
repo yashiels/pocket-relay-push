@@ -1,18 +1,18 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "hermex-relay",
+  "name": "pocket-relay-push",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-18",
-  "account_id": "7ed8875c893d68526eb5c4aef7bce676",
+  "account_id": "REPLACE_ME",
   "workers_dev": true,
   "kv_namespaces": [
-    { "binding": "hermex_relay", "id": "2aaf445cea414043ac6eecd0aab26076" }
+    { "binding": "hermex_relay", "id": "REPLACE_ME" }
   ],
   "durable_objects": {
     "bindings": [{ "name": "INSTALLS", "class_name": "InstallCoordinator" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InstallCoordinator"] }],
-  "vars": { "APNS_KEY_ID": "42238859UX", "APNS_TEAM_ID": "6GYD9C9N6R" },
+  "vars": { "APNS_KEY_ID": "REPLACE_ME", "APNS_TEAM_ID": "3ZD88GJ8SJ", "APNS_HOST": "api.push.apple.com" },
   // The URL contains a capability. Do not persist automatic request/invocation logs.
   "observability": { "enabled": false }
 }

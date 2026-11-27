@@ -46,7 +46,7 @@ class FakeCtx:
 
 def test_install_identifier_and_manifest_names_agree():
     git_url, _, subdir = INSTALL_IDENTIFIER.partition(".git/")
-    assert git_url + ".git" == "https://github.com/uzairansaruzi/hermex-push.git" and subdir == "plugin"
+    assert git_url + ".git" == "https://github.com/yashiels/pocket-relay-push.git" and subdir == "plugin"
     manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text())
     assert manifest["name"] == PLUGIN_NAME and manifest["kind"] == "platform"
     import json
@@ -74,13 +74,15 @@ def test_register_declares_platform_and_every_manifest_hook():
     ctx.unload()  # registered and callable
 
 
-def test_pairing_route_returns_keys_only_with_a_relay_url(hermes_home, monkeypatch):
+def test_pairing_route_returns_keys_with_the_default_or_configured_relay_url(hermes_home, monkeypatch):
     api = _load(ROOT / "dashboard" / "plugin_api.py", "hermex_push_pairing_under_test")
     app = FastAPI()
     app.include_router(api.router, prefix="/api/plugins/hermex-push")
     client = TestClient(app)
 
-    assert client.get("/api/plugins/hermex-push/pairing").status_code == 409
+    response = client.get("/api/plugins/hermex-push/pairing")
+    assert response.status_code == 200
+    assert response.json()["relay_url"] == "https://relay.pocketrelay.dev"
 
     monkeypatch.setenv("HERMEX_PUSH_RELAY_URL", "https://relay.test")
     response = client.get("/api/plugins/hermex-push/pairing")

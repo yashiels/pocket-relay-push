@@ -1,7 +1,7 @@
 name: hermex-push
 label: Hermex
 kind: platform
-version: 0.7.3
+version: 0.7.4
 description: >
   Push notifications for the Hermex iPhone app. On each turn boundary the
   plugin posts a sealed event (AES-256-GCM, encrypted on this host) to a
@@ -9,13 +9,13 @@ description: >
   never leaves the machine. Pairing is one authenticated dashboard call:
   GET /api/plugins/hermex-push/pairing.
 author: Uzair Ansar
-homepage: https://github.com/uzairansaruzi/hermex-push
+homepage: https://github.com/yashiels/pocket-relay-push
 license: MIT
 requires_hermes: ">=0.21.2"
 # Surfaced in `hermes config` via the platform-plugin env injector.
 requires_env:
   - name: HERMEX_PUSH_RELAY_URL
-    description: "Base URL of the hermex-push relay (e.g. https://push.example.com)"
+    description: "Base URL of the relay (default https://relay.pocketrelay.dev)"
     prompt: "hermex-push relay URL"
     password: false
 provides_hooks:

@@ -283,7 +283,7 @@ it('ignores unknown kinds and rejects plaintext fields, malformed payloads, and 
   expect((await request('notify', 'POST', { kind: 'future_kind', arbitrary: true })).status).toBe(200);
   for (const event of [{ ...notification, title: 'secret title' }, { ...notification, v: 2 }, { ...notification, event_id: 'bad' }, { ...progress, tool: 'cat secret text' }]) expect((await request('notify', 'POST', event)).status).toBe(400);
   expect((await request('notify', 'POST', { padding: 'x'.repeat(17000) })).status).toBe(413);
-  expect((await request('devices', 'POST', { ...device, bundle_id: 'arbitrary.app' })).status).toBe(400);
+  for (const bundle_id of ['arbitrary.app', 'com.uzairansar.hermesmobile', 'com.uzairansar.hermesmobile.branch', 'com.yashiel.pocketrelay.push-type.liveactivity']) expect((await request('devices', 'POST', { ...device, bundle_id })).status).toBe(400);
   expect((await request('notify', 'GET')).status).toBe(405);
   expect((await request('notify', 'POST', notification, 'bad-key')).status).toBe(404);
   expect(ApnsSender.prototype.send).not.toHaveBeenCalled();

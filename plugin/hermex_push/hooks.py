@@ -69,7 +69,7 @@ def relay_url_from_env() -> str:
         value = get_env_value(RELAY_URL_ENV)
     except Exception:
         value = os.environ.get(RELAY_URL_ENV, "")
-    value = (value or "").strip() or _root_dotenv_value(RELAY_URL_ENV)
+    value = (value or "").strip() or _root_dotenv_value(RELAY_URL_ENV) or "https://relay.pocketrelay.dev"
     if value and not allowed_relay_url(value):
         logger.warning("hermex-push: refusing %s=%r (https required, http only to loopback)", RELAY_URL_ENV, value)
         return ""

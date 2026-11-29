@@ -59,7 +59,7 @@ def make_adapter(config: Any):
             return SendResult(success=False, error=SEND_UNSUPPORTED)
 
         async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
-            return {"name": "Hermex", "type": "dm"}
+            return {"name": "Pocket Relay", "type": "dm"}
 
     return HermexAdapter(config)
 

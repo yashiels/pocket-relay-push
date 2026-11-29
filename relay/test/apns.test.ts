@@ -32,7 +32,7 @@ it('builds generic banners containing ciphertext and routing metadata only', asy
   const policy = deliveryPolicy(notification, device, false, 0);
   if (policy.type !== 'banner') throw new Error('Expected banner');
   const push = bannerPush(notification, device, await sha256(installKey), policy, 0);
-  expect(push.payload).toMatchObject({ sealed: notification.sealed, session_id: notification.session_id, aps: { alert: { title: 'Hermex', body: 'New activity' }, 'mutable-content': 1 } });
+  expect(push.payload).toMatchObject({ sealed: notification.sealed, session_id: notification.session_id, aps: { alert: { title: 'Pocket Relay', body: 'New activity' }, 'mutable-content': 1 } });
   expect(JSON.stringify(push)).not.toContain(installKey);
   expect(bannerPush(notification, device, 'hash', { ...policy, preview: false }, 0).payload).toMatchObject({ sealed: null });
   expect(bannerPush({ ...notification, sealed: 'a'.repeat(8000) }, device, 'hash', policy, 0).payload).toMatchObject({ sealed: null });
@@ -60,7 +60,7 @@ it.each([['complete', 'done', 'Response complete'], ['failed', 'failed', 'Respon
   expect(push).toMatchObject({ topic: 'com.yashiel.pocketrelay.push-type.liveactivity', type: 'liveactivity', priority: '10', expiration: 5900 });
   expect(push.payload).toEqual({ aps: {
     timestamp: 5000, event: 'update', 'stale-date': 5900,
-    alert: { title: 'Hermex', body: { 'loc-key': key }, sound: 'default' },
+    alert: { title: 'Pocket Relay', body: { 'loc-key': key }, sound: 'default' },
     'content-state': { v: 1, status, tool: 'terminal', tool_calls: 1, started_at: progress.started_at, updated_at: 5000 },
   } });
 });

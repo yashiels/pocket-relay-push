@@ -188,8 +188,9 @@ would rewrite, are refused with 400 before git runs.
   `sources.py` coarse source and skip rules; `progress.py` coalescing; `relay.py` background POST;
   `hooks.py` hook callbacks; `adapter.py` the send-only platform adapter.
 - `dashboard/plugin_api.py` the capabilities, pairing, restart, git and provider-quota routes,
-  with `hermex_push/quota.py` behind the last; `dashboard/dist/index.js` a no-op the SPA
-  requires.
+  with `hermex_push/quota.py` behind the last; `dashboard/dist/index.js` the Pocket Relay
+  connect tab, handwritten against the host React SDK with no build step. The vendored
+  `dist/qrcode.js` is qrcode-generator 1.4.4 (MIT, Kazuhiko Arase).
 - `hermex_push_tests/` pytest suite; `fixtures/sealed_preview.json` is a fixed-key vector the
   phone's Notification Service Extension tests can decrypt as well.
 

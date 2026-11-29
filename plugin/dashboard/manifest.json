@@ -1,10 +1,10 @@
 {
   "name": "hermex-push",
-  "label": "Hermex Push",
-  "description": "Pairing and restart endpoints for the Hermex iPhone app. No dashboard tab.",
+  "label": "Pocket Relay",
+  "description": "Connect Pocket Relay and pair push notifications.",
   "icon": "Smartphone",
-  "version": "0.7.4",
-  "tab": { "hidden": true },
+  "version": "0.8.0",
+  "tab": {},
   "entry": "dist/index.js",
   "api": "plugin_api.py"
 }

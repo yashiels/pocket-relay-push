@@ -3,16 +3,16 @@
   "name": "pocket-relay-push",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-18",
-  "account_id": "REPLACE_ME",
+  "account_id": "e321efa4517397f720d450e7951439ae",
   "workers_dev": true,
   "kv_namespaces": [
-    { "binding": "hermex_relay", "id": "REPLACE_ME" }
+    { "binding": "hermex_relay", "id": "656803147e864ad69f6e9860fc261e58" }
   ],
   "durable_objects": {
     "bindings": [{ "name": "INSTALLS", "class_name": "InstallCoordinator" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InstallCoordinator"] }],
-  "vars": { "APNS_KEY_ID": "REPLACE_ME", "APNS_TEAM_ID": "3ZD88GJ8SJ", "APNS_HOST": "api.push.apple.com" },
+  "vars": { "APNS_KEY_ID": "U5ZU8RC8R5", "APNS_TEAM_ID": "3ZD88GJ8SJ", "APNS_HOST": "api.push.apple.com" },
   // The URL contains a capability. Do not persist automatic request/invocation logs.
   "observability": { "enabled": false }
 }

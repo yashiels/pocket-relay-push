@@ -4,14 +4,14 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-09-18",
   "account_id": "e321efa4517397f720d450e7951439ae",
-  "workers_dev": true,
+  "workers_dev": false,
   "kv_namespaces": [
     { "binding": "hermex_relay", "id": "656803147e864ad69f6e9860fc261e58" }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "INSTALLS", "class_name": "InstallCoordinator" }]
+    "bindings": [{ "name": "INSTALLS", "class_name": "InstallCoordinator" }, { "name": "HOSTS", "class_name": "HostTunnel" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InstallCoordinator"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InstallCoordinator"] }, { "tag": "v2", "new_sqlite_classes": ["HostTunnel"] }],
   "vars": { "APNS_KEY_ID": "U5ZU8RC8R5", "APNS_TEAM_ID": "3ZD88GJ8SJ", "APNS_HOST": "api.push.apple.com" },
   // The URL contains a capability. Do not persist automatic request/invocation logs.
   "observability": { "enabled": false }

@@ -107,3 +107,28 @@ def load_or_create_keys(home: Path | None = None) -> Keys:
     if len(install) != INSTALL_KEY_HEX_CHARS or len(preview) != PREVIEW_KEY_BYTES:
         raise ValueError("hermex-push key files are malformed; remove them to regenerate (this unpairs every device)")
     return Keys(install_key=install, preview_key=preview)
+
+
+@dataclass(frozen=True)
+class HostIdentity:
+    host_id: str
+    private_key: bytes
+
+
+def load_or_create_host_identity(home: Path | None = None) -> HostIdentity:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+
+    directory = key_dir(home)
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / ".keys.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            host_id = _read_or_create(directory / "host_id", lambda: secrets.token_hex(16).encode()).decode().strip()
+            private_key = _read_or_create(directory / "host_private_key", lambda: Ed25519PrivateKey.generate().private_bytes(
+                Encoding.Raw, PrivateFormat.Raw, NoEncryption()))
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    if len(private_key) != 32 or not host_id or len(host_id) > 63:
+        raise ValueError("Malformed tunnel identity")
+    return HostIdentity(host_id, private_key)

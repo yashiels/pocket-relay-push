@@ -221,3 +221,21 @@ Earlier versions cannot update a subdirectory install, so reinstall there with
 `hermes plugins install https://github.com/yashiels/pocket-relay-push.git/plugin --force --enable`.
 Either way the pairing keys survive, and the change takes effect once the Hermes processes that
 run agents restart.
+
+## Host tunnel
+
+The tunnel is off by default. Its host ID and Ed25519 identity live alongside the push keys in
+`~/.hermes/plugin-data/hermex-push/`, with mode 0600. Generate the identity from the installed
+plugin's directory with `python -c 'from hermex_push.keys import load_or_create_host_identity; print(load_or_create_host_identity().host_id)'`.
+
+Set `pocket_relay_tunnel.enabled: true` in Hermes config and set `dashboard.public_url` to
+`https://<hostId>.pocketrelay.dev`. The default upstream is `http://127.0.0.1:<dashboard port>`;
+`pocket_relay_tunnel.upstream` can select an explicit HTTP loopback IP and port. To use the
+Webapp listener, set `pocket_relay_tunnel.listener: webapp` and its matching `webapp.public_url`.
+The tunnel checks an unauthenticated protected API request before connecting and every five
+minutes; only 401 or 403 passes. Configure Hermes authentication before enabling it.
+
+On the plugin dashboard, choose **Pair a device**. Scan the QR or copy its Universal Link;
+the single-use code expires in ten minutes. The device list offers immediate revocation,
+including closing open streams. Hermes sign-in remains required on a paired device. The
+existing authenticated push-pairing endpoint remains available locally.

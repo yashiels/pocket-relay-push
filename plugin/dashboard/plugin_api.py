@@ -207,3 +207,33 @@ async def _run_git(path: str, args: list[str]) -> JSONResponse:
     if code != 0:
         raise HTTPException(status_code=400, detail=err.strip() or f"git {args[0]} failed")
     return JSONResponse({"ok": True, "message": (out or err).strip()}, headers={"Cache-Control": "no-store"})
+
+
+class TunnelDevice(BaseModel):
+    keyHash: str
+
+
+def _tunnel_action(action):
+    from hermex_push.tunnel import dashboard_tunnel
+    try:
+        return JSONResponse(action(dashboard_tunnel()), headers={"Cache-Control": "no-store"})
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post("/tunnel/pair")
+def pair_tunnel_device() -> JSONResponse:
+    return _tunnel_action(lambda tunnel: tunnel.pair())
+
+
+@router.get("/tunnel/devices")
+def list_tunnel_devices() -> JSONResponse:
+    return _tunnel_action(lambda tunnel: tunnel.command("devices_list"))
+
+
+@router.post("/tunnel/revoke")
+def revoke_tunnel_device(body: TunnelDevice) -> JSONResponse:
+    import re
+    if not re.fullmatch(r"[a-f0-9]{64}", body.keyHash):
+        raise HTTPException(status_code=400, detail="Invalid device")
+    return _tunnel_action(lambda tunnel: tunnel.command("device_revoke", keyHash=body.keyHash))

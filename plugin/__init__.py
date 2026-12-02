@@ -34,6 +34,10 @@ def register(ctx) -> None:
         install_hint="pip install cryptography   # already a Hermes dependency",
         env_enablement_fn=env_enablement, emoji="📱", pii_safe=True, platform_hint=PLATFORM_HINT,
     )
+    from hermex_push.tunnel import start_tunnel
+    tunnel = start_tunnel()
+    if tunnel is not None and callable(getattr(ctx, "on_unload", None)):
+        ctx.on_unload(tunnel.close)
     profile = ""
     try:
         profile = str(getattr(ctx, "profile_name", "") or "")

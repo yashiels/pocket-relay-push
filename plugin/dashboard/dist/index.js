@@ -21,49 +21,40 @@
   }
 
   function PocketRelay() {
-    var fields = React.useRef(null);
     var canvas = React.useRef(null);
     var encoder = React.useRef(null);
     var resultState = React.useState(null);
     var result = resultState[0], setResult = resultState[1];
+    var devicesState = React.useState([]);
+    var devices = devicesState[0], setDevices = devicesState[1];
     var readyState = React.useState(false);
     var ready = readyState[0], setReady = readyState[1];
+    var busyState = React.useState(false);
+    var busy = busyState[0], setBusy = busyState[1];
+    var secondsState = React.useState(0);
+    var seconds = secondsState[0], setSeconds = secondsState[1];
     var messageState = React.useState("");
     var message = messageState[0], setMessage = messageState[1];
+    var base = "/api/plugins/hermex-push/tunnel";
+
+    function refresh() {
+      return sdk.fetchJSON(base + "/devices").then(function (response) {
+        setDevices(response.devices || []);
+      }).catch(function () { setMessage("Tunnel unavailable. Enable it and check the listener's public URL and authentication."); });
+    }
 
     React.useEffect(function () {
       var active = true;
-      var form = fields.current;
       loadEncoder().then(function (factory) {
         if (active) { encoder.current = factory; setReady(true); }
-      }).catch(function () {
-        if (active) setMessage("Could not load the QR encoder. Reload this tab to try again.");
-      });
-      function prefill(name, value) {
-        if (active && value && !form.elements[name].dataset.edited) form.elements[name].value = value;
-      }
-      sdk.fetchJSON("/api/config").then(function (config) {
-        prefill("dashboardURL", config.dashboard && config.dashboard.public_url);
-      }).catch(function () {});
-      sdk.fetchJSON("/api/system/stats").then(function (stats) {
-        prefill("name", stats.hostname);
-      }).catch(function () {});
-      sdk.fetchJSON("/api/auth/me").then(function (session) {
-        prefill("username", session.username || (session.provider === "basic" ? session.user_id : ""));
-      }).catch(function () {});
-      function hide() {
-        setResult(null);
-        setMessage("");
-        form.elements.password.value = "";
-        form.elements.webuiPassword.value = "";
-      }
+      }).catch(function () { if (active) setMessage("Could not load the QR encoder. Reload this tab to try again."); });
+      refresh();
+      function hide() { setResult(null); }
       function visibilityChanged() { if (document.hidden) hide(); }
       document.addEventListener("visibilitychange", visibilityChanged);
       window.addEventListener("pagehide", hide);
       return function () {
         active = false;
-        encoder.current = null;
-        form.reset();
         document.removeEventListener("visibilitychange", visibilityChanged);
         window.removeEventListener("pagehide", hide);
       };
@@ -87,93 +78,60 @@
           if (qr.isDark(row, col)) context.fillRect((col + 4) * scale, (row + 4) * scale, scale, scale);
         }
       }
-      var timer = window.setTimeout(function () {
-        setResult(null);
-        setMessage("Code expired. Generate a new Pocket Relay code to continue.");
-        fields.current.elements.password.value = "";
-        fields.current.elements.webuiPassword.value = "";
-      }, 120000);
-      return function () { window.clearTimeout(timer); };
+      function tick() {
+        var remaining = Math.max(0, Math.ceil((result.expires - Date.now()) / 1000));
+        setSeconds(remaining);
+        if (!remaining) { setResult(null); setMessage("Code expired. Pair a device to generate a new code."); }
+      }
+      tick();
+      var timer = window.setInterval(tick, 1000);
+      return function () { window.clearInterval(timer); };
     }, [result]);
 
-    function generate(event) {
-      event.preventDefault();
+    async function pair() {
+      setBusy(true);
       setResult(null);
       setMessage("");
-      var values = fields.current.elements;
-      var payload = {
-        v: 1,
-        name: values.name.value.trim(),
-        dashboard: {
-          url: values.dashboardURL.value.trim(),
-          username: values.username.value,
-          password: values.password.value
-        },
-        push: true
-      };
-      if (values.webuiURL.value.trim()) {
-        payload.webui = { url: values.webuiURL.value.trim(), password: values.webuiPassword.value };
-      }
       try {
-        [payload.dashboard.url, payload.webui && payload.webui.url].filter(Boolean).forEach(function (value) {
-          var url = new URL(value);
-          if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("Invalid URL");
-        });
-      } catch (_) {
-        setMessage("Enter an HTTP or HTTPS server URL without embedded credentials.");
-        return;
-      }
-      try {
-        var bytes = new TextEncoder().encode(JSON.stringify(payload));
-        var encoded = btoa(Array.from(bytes, function (byte) { return String.fromCharCode(byte); }).join(""))
-          .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-        var url = "pocketrelay://connect#" + encoded;
+        var response = await sdk.fetchJSON(base + "/pair", { method: "POST" });
         var qr = encoder.current(0, "L");
-        qr.addData(url);
+        qr.addData(response.url);
         qr.make();
-        setResult({ url: url, qr: qr });
-      } catch (_) {
-        setMessage("These details are too long for a QR code. Shorten the name or URLs and try again.");
-      }
+        setResult({ url: response.url, code: response.code, qr: qr, expires: Date.now() + response.expires_in * 1000 });
+      } catch (_) { setMessage("Could not create a code. Check that the tunnel is connected."); }
+      finally { setBusy(false); }
     }
 
-    function field(name, label, type, value, required) {
-      return h("div", { key: name, style: { marginBottom: 16 } },
-        h("label", { htmlFor: "pocket-relay-" + name, style: { display: "block", marginBottom: 6 } }, label),
-        h(sdk.components.Input, {
-          id: "pocket-relay-" + name, name: name, type: type, defaultValue: value,
-          required: required, autoComplete: "off", style: { width: "100%" }
-        }));
+    async function revoke(device) {
+      setBusy(true);
+      try {
+        await sdk.fetchJSON(base + "/revoke", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keyHash: device.keyHash }) });
+        await refresh();
+        setMessage("Device revoked. Its open connections have closed.");
+      } catch (_) { setMessage("Could not revoke this device. Try again."); }
+      finally { setBusy(false); }
     }
 
     return h("section", { style: { maxWidth: 620, padding: 24, margin: "0 auto" } },
       h("h1", { style: { fontSize: 24, fontWeight: 600, marginBottom: 8 } }, "Pocket Relay"),
-      h("p", { style: { marginBottom: 24 } }, "Add this server to Pocket Relay and pair push notifications with one scan."),
-      h("form", {
-        ref: fields, onSubmit: generate, autoComplete: "off",
-        onChange: function (event) { event.target.dataset.edited = "true"; setResult(null); setMessage(""); }
-      },
-      field("name", "Name", "text", window.location.hostname, true),
-      field("dashboardURL", "Dashboard URL", "url", window.location.origin, true),
-      field("username", "Username", "text", "", false),
-      field("password", "Password", "password", "", true),
-      field("webuiURL", "Web UI URL (optional)", "url", "", false),
-      field("webuiPassword", "Web UI password (optional)", "password", "", false),
-      h(sdk.components.Button, { type: "submit", disabled: !ready }, ready ? "Generate" : "Loading QR encoder…")),
-      h("p", { style: { marginTop: 16 } }, "The code and link contain your credentials. Keep them private. They hide after 2 minutes or when you leave this tab."),
+      h("p", { style: { marginBottom: 24 } }, "Pair a device to reach this Hermes host through Pocket Relay. You will sign in to Hermes on the device."),
+      h(sdk.components.Button, { type: "button", onClick: pair, disabled: !ready || busy }, ready ? "Pair a device" : "Loading QR encoder…"),
       result && h("div", { style: { marginTop: 24 } },
-        h("canvas", { ref: canvas, role: "img", "aria-label": "Scan to connect Pocket Relay", style: { display: "block", maxWidth: "100%", height: "auto", marginBottom: 16 } }),
+        h("canvas", { ref: canvas, role: "img", "aria-label": "Scan to pair Pocket Relay", style: { display: "block", maxWidth: "100%", height: "auto", marginBottom: 16 } }),
+        h("p", null, "Code: ", h("code", null, result.code)),
+        h("p", { role: "timer" }, "Expires in " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")),
         h("a", { href: result.url, style: { textDecoration: "underline", marginRight: 16 } }, "Open in Pocket Relay"),
-        h(sdk.components.Button, {
-          type: "button", onClick: async function () {
-            try {
-              await navigator.clipboard.writeText(result.url);
-              setMessage("Pocket Relay link copied.");
-            } catch (_) {
-              setMessage("Could not copy. Use the Open in Pocket Relay link.");
-            }
-          }
-        }, "Copy Pocket Relay link")),
+        h(sdk.components.Button, { type: "button", onClick: async function () {
+          try { await navigator.clipboard.writeText(result.url); setMessage("Pairing link copied."); }
+          catch (_) { setMessage("Could not copy. Use the Open in Pocket Relay link."); }
+        } }, "Copy link")),
+      h("h2", { style: { fontSize: 18, marginTop: 32 } }, "Devices"),
+      h(sdk.components.Button, { type: "button", onClick: refresh, disabled: busy }, "Refresh devices"),
+      devices.length ? h("ul", null, devices.map(function (device) {
+        return h("li", { key: device.keyHash, style: { marginTop: 12 } },
+          h("span", { style: { marginRight: 16 } }, device.label),
+          h(sdk.components.Button, { type: "button", disabled: busy, "aria-label": "Revoke " + device.label, onClick: function () { revoke(device); } }, "Revoke"));
+      })) : h("p", null, "No paired devices."),
       h("p", { role: "status", style: { marginTop: 16 } }, message));
   }
 

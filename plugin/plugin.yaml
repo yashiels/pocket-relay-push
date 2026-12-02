@@ -30,3 +30,4 @@ provides_hooks:
 # Validated and surfaced only; hermes-agent already pins cryptography.
 python_dependencies:
   - cryptography
+  - websockets>=15,<16

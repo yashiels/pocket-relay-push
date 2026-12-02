@@ -1,3 +1,5 @@
+import { tunnelRoute, type TunnelEnv } from './tunnel';
+export { HostTunnel } from './tunnel';
 import { activitySchema, deviceSchema, eventSchema, knownKinds, sessionSchema, sha256, tokenSchema, type Command } from './contract';
 import type { Env, Outcome } from './coordinator';
 export { InstallCoordinator } from './coordinator';
@@ -26,7 +28,9 @@ async function readBody(request: Request): Promise<unknown> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env & TunnelEnv): Promise<Response> {
+    const routed = await tunnelRoute(request, env);
+    if (routed) return routed;
     const url = new URL(request.url);
     if (url.pathname === '/health' && request.method === 'GET') return response(200, 'ok');
     if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return response(400, 'https_required');
@@ -66,4 +70,4 @@ export default {
       return response(503, 'temporarily_unavailable');
     }
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env & TunnelEnv>;

@@ -6,7 +6,7 @@ import { ApnsSender } from '../src/apns';
 import { canonicalJson, sha256 } from '../src/contract';
 import { device, installKey, notification, progress } from './fixtures';
 
-declare global { namespace Cloudflare { interface Env extends RelayEnv {} interface GlobalProps { mainModule: typeof import('../src/index'); durableNamespaces: 'InstallCoordinator' } } }
+declare global { namespace Cloudflare { interface Env extends RelayEnv {} interface GlobalProps { mainModule: typeof import('../src/index'); durableNamespaces: 'InstallCoordinator' | 'HostTunnel' } } }
 
 const bindings = env;
 function request(path: string, method = 'POST', body?: unknown, key = installKey) {

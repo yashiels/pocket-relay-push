@@ -69,6 +69,78 @@ async def proxy(tunnel, settings, target, headers=None):
     return tunnel.socket.frames
 
 
+def test_late_frames_leave_other_streams_connected(monkeypatch):
+    async def run():
+        tunnel = Tunnel(SimpleNamespace())
+        relay = tunnel.socket = RelaySocket(tunnel)
+
+        async def wait_for_cancel(identifier, frame, settings, stream):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                tunnel.streams.pop(identifier, None)
+
+        monkeypatch.setattr(tunnel, "proxy", wait_for_cancel)
+        for identifier in ("finished", "live"):
+            await tunnel.frame({"type": "ws_request", "id": identifier}, None)
+        await asyncio.sleep(0)
+        finished = tunnel.streams["finished"]["task"]
+        await tunnel.frame({"type": "ws_close", "id": "finished"}, None)
+        await asyncio.gather(finished, return_exceptions=True)
+        live = tunnel.streams["live"]
+        live["ack"] = asyncio.get_running_loop().create_future()
+        control = asyncio.get_running_loop().create_future()
+        control.cancel()
+        tunnel.controls["timed-out"] = control
+        for kind in ("ack", "request_chunk", "request_end", "ws_message", "cancel", "ws_close"):
+            await tunnel.frame({"type": kind, "id": "finished"}, None)
+        for identifier in ("unknown", "timed-out"):
+            await tunnel.frame({"type": "control_result", "id": identifier}, None)
+        assert tunnel.socket is relay
+        assert list(tunnel.streams) == ["live"]
+        assert not live["task"].done() and not live["ack"].done()
+        assert live["queue"].empty()
+        await tunnel.frame({"type": "ack", "id": "live"}, None)
+        assert live["ack"].done()
+        live["ack"] = None
+        await tunnel.frame({"type": "ack", "id": "live"}, None)
+        await tunnel.frame({"type": "ws_message", "id": "live", "data": "still live", "binary": False}, None)
+        assert (await live["queue"].get())["data"] == "still live"
+        live["task"].cancel()
+        await asyncio.gather(live["task"], return_exceptions=True)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("frame", [None, [], {}, {"type": "ack"}, {"type": "ack", "id": []},
+                                  {"type": "control_result", "id": 1}, {"type": "unknown", "id": "finished"},
+                                  {"type": "unknown", "id": "live"}])
+def test_invalid_frames_are_fatal(frame):
+    async def run():
+        tunnel = Tunnel(SimpleNamespace())
+        tunnel.streams["live"] = {"kind": "request", "ended": False}
+        with pytest.raises(ValueError):
+            await tunnel.frame(frame, None)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind,stream_kind,ended", [("request_chunk", "request", True),
+                                                  ("ws_message", "request", False),
+                                                  ("request_chunk", "ws_request", False),
+                                                  ("request_end", "ws_request", False),
+                                                  ("request", "request", False),
+                                                  ("ws_request", "ws_request", False)])
+def test_live_stream_protocol_violations_are_fatal(kind, stream_kind, ended):
+    async def run():
+        tunnel = Tunnel(SimpleNamespace())
+        tunnel.streams["live"] = {"kind": stream_kind, "ended": ended}
+        with pytest.raises(ValueError):
+            await tunnel.frame({"type": kind, "id": "live"}, None)
+
+    asyncio.run(run())
+
+
 def test_4_targets_and_upstreams_cannot_escape_loopback(hermes_home):
     identity = load_or_create_host_identity()
     assert load_or_create_host_identity() == identity

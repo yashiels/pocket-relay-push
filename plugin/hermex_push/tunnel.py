@@ -266,11 +266,13 @@ class Tunnel:
             delay = min(delay * 2, 60)
 
     async def frame(self, frame, settings):
+        if not isinstance(frame, dict) or not isinstance(frame.get("id"), str):
+            raise ValueError("Invalid frame")
         kind, identifier = frame.get("type"), frame.get("id")
         if kind == "control_result":
             future = self.controls.get(identifier)
             if future is None or future.done():
-                raise ValueError("Unknown control")
+                return
             future.set_result(frame)
             return
         if kind in ("request", "ws_request"):
@@ -282,9 +284,13 @@ class Tunnel:
             return
         stream = self.streams.get(identifier)
         if stream is None:
+            if kind in ("ack", "request_chunk", "request_end", "ws_message", "cancel", "ws_close"):
+                return
             raise ValueError("Unknown stream")
         if kind == "ack":
-            if stream["ack"] is None or stream["ack"].done():
+            if stream["ack"] is None:
+                return
+            if stream["ack"].done():
                 raise ValueError("Unexpected acknowledgement")
             stream["ack"].set_result(None)
         elif kind in ("cancel", "ws_close"):

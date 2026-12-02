@@ -132,7 +132,10 @@ it.each(['foreign', 'duplicate', 'oversize', 'after-end'])('5: closes the host s
   });
   const request = await a.next(); await a.next();
   const disconnected = closed(a.socket);
-  if (kind === 'foreign') send(a.socket, { type: 'response_end', id: 'another-stream' });
+  if (kind === 'after-end') await runInDurableObject(stub(), async instance => {
+    (instance as any).streams.get(request.id).requestEnded = false;
+  });
+  if (kind === 'foreign') send(a.socket, { type: 'unknown', id: 'another-stream' });
   else if (kind === 'oversize') a.socket.send(' '.repeat(1024 * 1024 + 1));
   else {
     send(a.socket, { type: 'response', id: request.id, status: 200, headers: [] });
@@ -144,6 +147,34 @@ it.each(['foreign', 'duplicate', 'oversize', 'after-end'])('5: closes the host s
   if (kind === 'duplicate') expect(await readResult).toBe('truncated');
   else await readResult;
   if (response.status !== 200) expect(response.status).toBe(502);
+});
+
+it('ignores late data for finished streams while another stream completes', async () => {
+  const a = await host(); const key = await paired(a);
+  const finished = deviceRequest(a.hostId, key);
+  const first = await a.next(); await a.next();
+  send(a.socket, { type: 'response', id: first.id, status: 204, headers: [] });
+  send(a.socket, { type: 'response_end', id: first.id });
+  expect((await finished).status).toBe(204);
+  const pending = deviceRequest(a.hostId, key);
+  const live = await a.next(); await a.next();
+  for (const type of ['response_chunk', 'ack', 'ws_message', 'stream_error', 'response_end', 'ws_close']) {
+    send(a.socket, { type, id: first.id, data: btoa('late'), binary: false });
+  }
+  send(a.socket, { type: 'response', id: live.id, status: 204, headers: [] });
+  send(a.socket, { type: 'response_end', id: live.id });
+  expect((await pending).status).toBe(204);
+  send(a.socket, { type: 'devices_list', id: 'still_connected' });
+  expect(await a.next()).toMatchObject({ type: 'control_result', id: 'still_connected' });
+  expect(a.socket.readyState).toBe(WebSocket.OPEN);
+  const later = deviceRequest(a.hostId, key);
+  const laterRequest = await a.next(); await a.next();
+  send(a.socket, { type: 'response', id: laterRequest.id, status: 204, headers: [] });
+  send(a.socket, { type: 'response_end', id: laterRequest.id });
+  expect((await later).status).toBe(204);
+  const disconnected = closed(a.socket);
+  send(a.socket, { type: 'unknown', id: first.id });
+  expect(await disconnected).toBe(1008);
 });
 
 it('6: revoking a device closes its SSE stream and denies the next request', async () => {

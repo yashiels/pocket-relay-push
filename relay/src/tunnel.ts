@@ -172,7 +172,10 @@ export class HostTunnel extends DurableObject<TunnelEnv> {
     const id = frame.id;
     if (typeof id !== 'string') throw new Error('invalid_id');
     const stream = this.streams.get(id);
-    if (!stream) throw new Error('unknown_stream');
+    if (!stream) {
+      if (['response', 'response_chunk', 'response_end', 'ws_open', 'ws_message', 'ws_close', 'stream_error', 'ack'].includes(frame.type)) return;
+      throw new Error('unknown_stream');
+    }
     if (frame.type === 'ack') {
       if (!stream.pending) throw new Error('unexpected_ack');
       this.buffered -= stream.pending.bytes;

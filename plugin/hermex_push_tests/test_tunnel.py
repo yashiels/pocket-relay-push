@@ -202,6 +202,88 @@ def test_8_pairing_variants_never_connect_to_upstream():
         assert connections == []
 
 
+@pytest.mark.parametrize("oversized", [False, True], ids=["content-length", "over-limit"])
+def test_post_body_forwarding(monkeypatch, oversized):
+    monkeypatch.setattr("hermex_push.tunnel.MAX_REQUEST_BODY", 6, raising=False)
+    chunks = [b"a\x00b", b"\xffcd"] + ([b"e", b"rest"] if oversized else [])
+    seen = []
+    requests = []
+    connections = []
+    ended = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            connections.append(self.client_address)
+            super().setup()
+
+        def parse_request(self):
+            requests.append(self.raw_requestline)
+            return super().parse_request()
+
+        def do_POST(self):
+            seen.append((self.rfile.read(int(self.headers.get("Content-Length", "0"))), self.headers))
+            ended.wait(timeout=5)
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    async def run(settings):
+        tunnel = Tunnel(SimpleNamespace())
+        acks = asyncio.Queue()
+
+        class Relay(RelaySocket):
+            async def send(self, raw):
+                await super().send(raw)
+                if json.loads(raw)["type"] == "ack":
+                    acks.put_nowait(None)
+
+        tunnel.socket = Relay(tunnel)
+        await tunnel.frame({"type": "request", "id": "test", "method": "POST",
+                            "target": "/api/auth/login", "headers": [["Content-Length", "999"],
+                                                                     ["Transfer-Encoding", "chunked"]]}, settings)
+        stream = tunnel.streams["test"]
+        connected_before_end = False
+        try:
+            for chunk in chunks:
+                await tunnel.frame({"type": "request_chunk", "id": "test",
+                                    "data": base64.b64encode(chunk).decode()}, settings)
+                await asyncio.wait_for(acks.get(), timeout=3)
+                connected_before_end |= bool(connections)
+            await tunnel.frame({"type": "request_end", "id": "test"}, settings)
+            ended.set()
+            await asyncio.wait_for(stream["task"], timeout=3)
+        finally:
+            ended.set()
+            stream["task"].cancel()
+            await asyncio.gather(stream["task"], return_exceptions=True)
+        return tunnel.socket.frames, stream, connected_before_end
+
+    with upstream(Handler) as server:
+        settings = Settings(f"http://127.0.0.1:{server.server_port}", "https://host-alpha.pocketrelay.dev", "dashboard")
+        frames, stream, connected_before_end = asyncio.run(run(settings))
+    if oversized:
+        assert connections == []
+        assert [frame for frame in frames if frame["type"] != "ack"] == [
+            {"type": "response", "id": "test", "status": 413, "headers": []},
+            {"type": "response_end", "id": "test"},
+        ]
+    else:
+        assert len(seen) == 1
+        assert seen[0][0] == b"".join(chunks)
+        assert seen[0][1]["Content-Length"] == "6"
+        assert seen[0][1]["Transfer-Encoding"] is None
+        assert requests == [b"POST /api/auth/login HTTP/1.1\r\n"]
+        assert next(frame for frame in frames if frame["type"] == "response")["status"] == 200
+        assert frames[-1]["type"] == "response_end"
+    assert not connected_before_end
+    assert stream["request_drained"]
+
+
 @pytest.mark.parametrize("content_type", ["application/octet-stream", "text/event-stream"])
 def test_normal_response_streams_before_upstream_eof_without_body_limit(content_type):
     async def run():
@@ -213,8 +295,9 @@ def test_normal_response_streams_before_upstream_eof_without_body_limit(content_
 
         async def respond(reader, writer):
             try:
-                await reader.readuntil(b"\r\n\r\n")
-                await reader.readuntil(b"0\r\n\r\n")
+                request = await reader.readuntil(b"\r\n\r\n")
+                assert b"Content-Length: 0\r\n" in request
+                assert b"Transfer-Encoding:" not in request
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: " + content_type.encode()
                              + b"\r\nTransfer-Encoding: chunked\r\nX-Example: install_key\r\n\r\n")
                 writer.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")

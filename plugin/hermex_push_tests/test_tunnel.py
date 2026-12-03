@@ -202,6 +202,80 @@ def test_8_pairing_variants_never_connect_to_upstream():
         assert connections == []
 
 
+@pytest.mark.parametrize("case,expected", [
+    ("logged-in", 200), ("normalized", 200), ("no-cookie", 401),
+    ("logged-out", 401), ("auth-disabled", 403), ("upstream-500", 502),
+    ("non-json", 502), ("unreachable", 502), ("redirect", 502),
+    ("non-object", 502), ("truthy-login", 401), ("truthy-auth", 403),
+    ("post", 405), ("websocket", 400), ("relay-unset", 409), ("relay-invalid", 409),
+])
+def test_push_pairing_checks_webui_auth_and_never_forwards(case, expected, hermes_home, monkeypatch):
+    from dashboard.plugin_api import get_pairing
+    from hermex_push import pairing
+
+    seen = []
+    status = 500 if case == "upstream-500" else 302 if case == "redirect" else 200
+    auth = {"auth_enabled": True, "logged_in": True}
+    if case == "logged-out":
+        auth["logged_in"] = False
+    if case == "auth-disabled":
+        auth["auth_enabled"] = False
+    if case == "truthy-login":
+        auth["logged_in"] = 1
+    if case == "truthy-auth":
+        auth["auth_enabled"] = 1
+    body = b"invalid" if case == "non-json" else b"[]" if case == "non-object" else json.dumps(auth).encode()
+    if case == "relay-unset":
+        monkeypatch.setattr(pairing, "relay_url_from_env", lambda: "")
+    elif case == "relay-invalid":
+        monkeypatch.setenv("HERMEX_PUSH_RELAY_URL", "http://evil.example")
+
+    async def run(settings):
+        tunnel = Tunnel(SimpleNamespace())
+        tunnel.socket = RelaySocket(tunnel)
+        kind = "ws_request" if case == "websocket" else "request"
+        stream = {"queue": asyncio.Queue(maxsize=2), "ack": None, "ended": True, "kind": kind}
+        if kind == "request":
+            stream["queue"].put_nowait({"type": "request_chunk", "data": base64.b64encode(b"ignored").decode()})
+            stream["queue"].put_nowait({"type": "request_end"})
+        tunnel.streams["test"] = stream
+        headers = [["Authorization", "must-not-forward"], ["Host", "evil"], ["X-Other", "private"]]
+        if case != "no-cookie":
+            headers.append(["cOoKiE", "session=valid"])
+        target = "/_POCKETRELAY/%70ush-pairing/?x=1" if case == "normalized" else "/_pocketrelay/push-pairing"
+        await asyncio.wait_for(tunnel.proxy("test", {
+            "type": kind, "target": target, "method": "POST" if case == "post" else "GET", "headers": headers,
+        }, settings, stream), timeout=3)
+        frames = tunnel.socket.frames
+        response = next(frame for frame in frames if frame["type"] == "response")
+        assert response["status"] == expected
+        assert tunnel.streams == {}
+        if kind == "request":
+            assert stream["request_drained"] and stream["queue"].empty()
+            assert frames[-1]["type"] == "response_end"
+            assert len([frame for frame in frames if frame["type"] == "ack"]) == 1
+        if expected == 200:
+            assert dict(response["headers"]) == {"Content-Type": "application/json", "Cache-Control": "no-store"}
+            result = b"".join(base64.b64decode(frame["data"]) for frame in frames if frame["type"] == "response_chunk")
+            assert json.loads(result) == json.loads(get_pairing().body)
+        else:
+            assert not any(frame["type"] == "response_chunk" for frame in frames)
+            assert not (hermes_home / "plugin-data").exists()
+
+    with upstream(mock_handler(seen, status=status, body=body)) as server:
+        settings = Settings(f"http://127.0.0.1:{server.server_port}", "https://host-alpha.pocketrelay.dev", "webapp")
+        if case == "unreachable":
+            with socket.socket() as closed:
+                closed.bind(("127.0.0.1", 0))
+                port = closed.getsockname()[1]
+            settings = Settings(f"http://127.0.0.1:{port}", settings.public_url, settings.listener)
+        asyncio.run(run(settings))
+    assert len(seen) == (0 if case in {"no-cookie", "post", "websocket", "unreachable"} else 1)
+    for path, headers, _ in seen:
+        assert path == "/api/auth/status"
+        assert headers == {"Host": "host-alpha.pocketrelay.dev", "Cookie": "session=valid"}
+
+
 @pytest.mark.parametrize("oversized", [False, True], ids=["content-length", "over-limit"])
 def test_post_body_forwarding(monkeypatch, oversized):
     monkeypatch.setattr("hermex_push.tunnel.MAX_REQUEST_BODY", 6, raising=False)

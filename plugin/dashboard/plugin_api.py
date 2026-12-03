@@ -48,10 +48,8 @@ _ROOT = str(Path(__file__).resolve().parents[1])
 if _ROOT not in sys.path:
     sys.path.append(_ROOT)
 
-from hermex_push import PLATFORM_NAME, PLUGIN_VERSION, RELAY_URL_ENV, quota  # noqa: E402
-from hermex_push.hooks import relay_url_from_env  # noqa: E402
-from hermex_push.keys import load_or_create_keys  # noqa: E402
-from hermex_push.payload import PAYLOAD_VERSION  # noqa: E402
+from hermex_push import PLUGIN_VERSION, quota  # noqa: E402
+from hermex_push.pairing import RelayNotConfigured, pairing_body  # noqa: E402
 
 router = APIRouter()
 _log = logging.getLogger(__name__)
@@ -78,19 +76,12 @@ def get_capabilities() -> JSONResponse:
 
 @router.get("/pairing")
 def get_pairing() -> JSONResponse:
-    relay_url = relay_url_from_env()
-    if not relay_url:
-        raise HTTPException(status_code=409, detail=f"{RELAY_URL_ENV} is not set on this host")
-    keys = load_or_create_keys()
+    try:
+        body = pairing_body()
+    except RelayNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return JSONResponse(
-        {
-            "relay_url": relay_url,
-            "install_key": keys.install_key,
-            "preview_key": keys.preview_key_b64,
-            "platform": PLATFORM_NAME,
-            "payload_version": PAYLOAD_VERSION,
-            "plugin_version": PLUGIN_VERSION,
-        },
+        body,
         headers={"Cache-Control": "no-store"},
     )
 

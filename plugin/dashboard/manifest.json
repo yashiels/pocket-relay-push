@@ -3,7 +3,7 @@
   "label": "Pocket Relay",
   "description": "Connect Pocket Relay and pair push notifications.",
   "icon": "Smartphone",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "tab": {},
   "entry": "dist/index.js",
   "api": "plugin_api.py"

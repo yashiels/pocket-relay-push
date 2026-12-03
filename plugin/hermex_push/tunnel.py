@@ -32,6 +32,7 @@ class NoRedirectConnect(connect):
 
 MAX_FRAME = 1024 * 1024
 CHUNK = 32768
+MAX_REQUEST_BODY = 25 * 1024 * 1024
 MAX_STREAMS = 64
 _log = logging.getLogger("hermex_push.tunnel")
 
@@ -343,35 +344,35 @@ class Tunnel:
             self.streams.pop(identifier, None)
 
     async def proxy_http(self, identifier, frame, settings, stream):
-        connection = http.client.HTTPConnection(*settings.address, timeout=60)
         headers = filtered_headers(frame["headers"], urllib.parse.urlsplit(settings.public_url).netloc)
-        headers.append(("Transfer-Encoding", "chunked"))
+        body = bytearray()
+        while True:
+            chunk = await stream["queue"].get()
+            if chunk["type"] == "request_end":
+                stream["request_drained"] = True
+                break
+            data = base64.b64decode(chunk["data"], validate=True)
+            if len(data) > CHUNK:
+                raise ValueError("Chunk too large")
+            await self.send({"type": "ack", "id": identifier})
+            if len(body) + len(data) > MAX_REQUEST_BODY:
+                await self.deny(identifier, 413)
+                return
+            body.extend(data)
+        headers.append(("Content-Length", str(len(body))))
+        connection = http.client.HTTPConnection(*settings.address, timeout=60)
 
         def begin():
             connection.putrequest(frame["method"], frame["target"], skip_host=True, skip_accept_encoding=True)
             for name, value in headers:
                 connection.putheader(name, value)
             connection.endheaders()
+            connection.send(body)
             return connection.sock
 
-        async def upload():
-            while True:
-                chunk = await stream["queue"].get()
-                if chunk["type"] == "request_end":
-                    await asyncio.to_thread(connection.send, b"0\r\n\r\n")
-                    stream["request_drained"] = True
-                    return
-                data = base64.b64decode(chunk["data"], validate=True)
-                if len(data) > CHUNK:
-                    raise ValueError("Chunk too large")
-                await asyncio.to_thread(connection.send, f"{len(data):x}\r\n".encode() + data + b"\r\n")
-                await self.send({"type": "ack", "id": identifier})
-
-        uploader = None
         transport = None
         try:
             transport = await asyncio.to_thread(begin)
-            uploader = asyncio.create_task(upload())
             response = await asyncio.to_thread(connection.getresponse)
             response_headers = response.getheaders()
             await self.send({"type": "response", "id": identifier, "status": response.status, "headers": response_headers})
@@ -380,7 +381,6 @@ class Tunnel:
                 if not data:
                     break
                 await self.send_data(stream, {"type": "response_chunk", "id": identifier, "data": base64.b64encode(data).decode()})
-            await uploader
             await self.send({"type": "response_end", "id": identifier})
         finally:
             if transport:
@@ -388,9 +388,6 @@ class Tunnel:
                     transport.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
-            if uploader:
-                uploader.cancel()
-                await asyncio.gather(uploader, return_exceptions=True)
             connection.close()
 
     async def proxy_ws(self, identifier, frame, settings, stream):

@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from websockets.asyncio.client import connect
 
 from .keys import key_dir, load_or_create_host_identity
+from .pairing import RelayNotConfigured, pairing_body
 
 
 class NoRedirectConnect(connect):
@@ -305,9 +306,10 @@ class Tunnel:
         else:
             raise ValueError("Invalid frame")
 
-    async def deny(self, identifier, status):
+    async def deny(self, identifier, status, body=None):
         stream = self.streams[identifier]
-        await self.send({"type": "response", "id": identifier, "status": status, "headers": []})
+        headers = [] if body is None else [("Content-Type", "application/json"), ("Cache-Control", "no-store")]
+        await self.send({"type": "response", "id": identifier, "status": status, "headers": headers})
         if stream["kind"] == "ws_request":
             return
         while not stream.get("request_drained"):
@@ -316,6 +318,9 @@ class Tunnel:
                 stream["request_drained"] = True
                 break
             await self.send({"type": "ack", "id": identifier})
+        if body is not None:
+            await self.send_data(stream, {"type": "response_chunk", "id": identifier,
+                                          "data": base64.b64encode(json.dumps(body).encode()).decode()})
         await self.send({"type": "response_end", "id": identifier})
 
     async def proxy(self, identifier, frame, settings, stream):
@@ -331,6 +336,9 @@ class Tunnel:
             if path.endswith("/api/plugins/hermex-push/pairing"):
                 await self.deny(identifier, 403)
                 return
+            if path == "/_pocketrelay/push-pairing":
+                await self.push_pairing(identifier, frame, settings)
+                return
             if frame["type"] == "ws_request":
                 await self.proxy_ws(identifier, frame, settings, stream)
             else:
@@ -342,6 +350,53 @@ class Tunnel:
                 await self.send({"type": "stream_error", "id": identifier})
         finally:
             self.streams.pop(identifier, None)
+
+    async def push_pairing(self, identifier, frame, settings):
+        if frame["type"] == "ws_request":
+            await self.deny(identifier, 400)
+            return
+        if frame["method"] != "GET":
+            await self.deny(identifier, 405)
+            return
+        cookie = next((value for name, value in frame["headers"] if name.lower() == "cookie"), None)
+        if not cookie:
+            await self.deny(identifier, 401)
+            return
+
+        def auth_status():
+            connection = http.client.HTTPConnection(*settings.address, timeout=5)
+            try:
+                connection.putrequest("GET", "/api/auth/status", skip_host=True, skip_accept_encoding=True)
+                connection.putheader("Host", urllib.parse.urlsplit(settings.public_url).netloc)
+                connection.putheader("Cookie", cookie)
+                connection.endheaders()
+                response = connection.getresponse()
+                if response.status != 200:
+                    return 502
+                data = response.read(MAX_FRAME)
+                if len(data) == MAX_FRAME:
+                    return 502
+                status = json.loads(data)
+                if not isinstance(status, dict):
+                    return 502
+                if status.get("auth_enabled") is not True:
+                    return 403
+                return 200 if status.get("logged_in") is True else 401
+            except (OSError, http.client.HTTPException, ValueError):
+                return 502
+            finally:
+                connection.close()
+
+        status = await asyncio.to_thread(auth_status)
+        if status != 200:
+            await self.deny(identifier, status)
+            return
+        try:
+            body = await asyncio.to_thread(pairing_body)
+        except RelayNotConfigured:
+            await self.deny(identifier, 409)
+            return
+        await self.deny(identifier, 200, body)
 
     async def proxy_http(self, identifier, frame, settings, stream):
         headers = filtered_headers(frame["headers"], urllib.parse.urlsplit(settings.public_url).netloc)

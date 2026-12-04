@@ -1,10 +1,11 @@
 import { env, exports } from 'cloudflare:workers';
-import { reset, runInDurableObject, runDurableObjectAlarm, evictDurableObject } from 'cloudflare:test';
+import { reset, runInDurableObject, runDurableObjectAlarm, evictDurableObject, createScheduledController } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Env as RelayEnv } from '../src/coordinator';
 import { ApnsSender } from '../src/apns';
 import { canonicalJson, sha256 } from '../src/contract';
 import { device, installKey, notification, progress } from './fixtures';
+import worker from '../src/index';
 
 declare global { namespace Cloudflare { interface Env extends RelayEnv {} interface GlobalProps { mainModule: typeof import('../src/index'); durableNamespaces: 'InstallCoordinator' | 'HostTunnel' } } }
 
@@ -34,6 +35,121 @@ function sent() {
 
 beforeEach(() => { vi.spyOn(ApnsSender.prototype, 'send').mockResolvedValue('sent'); });
 afterEach(async () => { vi.restoreAllMocks(); await reset(); });
+
+it.each([undefined, 'Bearer wrong', 'Basic test-beat-token'])('rejects an unauthorised heartbeat with %s without writing', async authorization => {
+  const put = vi.spyOn(bindings.hermex_relay, 'put');
+  const result = await exports.default.fetch(new Request('https://relay.pocketrelay.dev/_beat', {
+    method: 'POST', headers: authorization ? { authorization } : {},
+  }));
+  expect(result.status).toBe(401);
+  expect(put).not.toHaveBeenCalled();
+  expect(await bindings.hermex_relay.get('jarvis:beat:last')).toBeNull();
+});
+
+it('records an authorised heartbeat', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  const result = await exports.default.fetch(new Request('https://relay.pocketrelay.dev/_beat', {
+    method: 'POST', headers: { authorization: `Bearer ${bindings.BEAT_TOKEN}` },
+  }));
+  expect(result.status).toBe(204);
+  expect(await result.text()).toBe('');
+  expect(await bindings.hermex_relay.get('jarvis:beat:last')).toBe('1800000000000');
+});
+
+it('rejects GET heartbeats', async () => {
+  expect((await exports.default.fetch(new Request('https://relay.pocketrelay.dev/_beat'))).status).toBe(405);
+});
+
+it.each([undefined, ''])('fails closed when BEAT_TOKEN is %s', async BEAT_TOKEN => {
+  const compare = vi.spyOn(crypto.subtle, 'timingSafeEqual');
+  const put = vi.spyOn(bindings.hermex_relay, 'put');
+  const result = await worker.fetch(new Request('https://relay.pocketrelay.dev/_beat', {
+    method: 'POST', headers: { authorization: 'Bearer test-beat-token' },
+  }), { ...bindings, BEAT_TOKEN });
+  expect(result.status).toBe(503);
+  expect(await result.json()).toEqual({ result: 'not_configured' });
+  expect(compare).not.toHaveBeenCalled();
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('does not alert before the first heartbeat', async () => {
+  const webhook = vi.spyOn(globalThis, 'fetch');
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(webhook).not.toHaveBeenCalled();
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBeNull();
+});
+
+it('does not alert at the 35-minute threshold', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 35 * 60_000);
+  const webhook = vi.spyOn(globalThis, 'fetch');
+  await bindings.hermex_relay.put('jarvis:beat:last', '1800000000000');
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(webhook).not.toHaveBeenCalled();
+});
+
+it('alerts once across two stale heartbeat checks', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 35 * 60_000 + 1);
+  const webhook = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+  await bindings.hermex_relay.put('jarvis:beat:last', '1800000000000');
+  await worker.scheduled(createScheduledController(), bindings);
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(webhook).toHaveBeenCalledExactlyOnceWith(bindings.DISCORD_WEBHOOK, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content: `Jarvis heartbeat missing; last beat ${new Date(1_800_000_000_000).toISOString()}` }),
+  });
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBe('1');
+});
+
+it('retries a failed webhook on the next cron', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 36 * 60_000);
+  const webhook = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  await bindings.hermex_relay.put('jarvis:beat:last', '1800000000000');
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBeNull();
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(webhook).toHaveBeenCalledTimes(2);
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBe('1');
+});
+
+it('leaves a thrown webhook unalerted so the next cron retries', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 36 * 60_000);
+  const webhook = vi.spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new Error('network unavailable'))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await bindings.hermex_relay.put('jarvis:beat:last', '1800000000000');
+  await expect(worker.scheduled(createScheduledController(), bindings)).rejects.toThrow('network unavailable');
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBeNull();
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(webhook).toHaveBeenCalledTimes(2);
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBe('1');
+});
+
+it('clears the alert after a fresh beat and alerts again if it becomes stale', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 36 * 60_000);
+  const webhook = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+  await bindings.hermex_relay.put('jarvis:beat:last', '1800000000000');
+  await worker.scheduled(createScheduledController(), bindings);
+  await exports.default.fetch(new Request('https://relay.pocketrelay.dev/_beat', {
+    method: 'POST', headers: { authorization: `Bearer ${bindings.BEAT_TOKEN}` },
+  }));
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBeNull();
+  expect(webhook).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(1_800_000_000_000 + 72 * 60_000);
+  await worker.scheduled(createScheduledController(), bindings);
+  expect(webhook).toHaveBeenCalledTimes(2);
+});
+
+it.each([undefined, ''])('does not arm an alert when DISCORD_WEBHOOK is %s', async DISCORD_WEBHOOK => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 36 * 60_000);
+  const webhook = vi.spyOn(globalThis, 'fetch');
+  await bindings.hermex_relay.put('jarvis:beat:last', '1800000000000');
+  await worker.scheduled(createScheduledController(), { ...bindings, DISCORD_WEBHOOK });
+  expect(webhook).not.toHaveBeenCalled();
+  expect(await bindings.hermex_relay.get('jarvis:beat:alerted')).toBeNull();
+});
 
 it('registers under only the install hash, updates preferences, and revokes immediately', async () => {
   await register();

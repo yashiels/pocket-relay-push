@@ -28,6 +28,8 @@ Limits per install: 32 devices, 64 activity registrations per device, 4,096 bann
 
 ## HTTP contract
 
+Jarvis sends `POST /_beat` with `Authorization: Bearer <BEAT_TOKEN>`. Set the Worker secrets `BEAT_TOKEN` and `DISCORD_WEBHOOK` to authenticate beats and send Discord alerts. Every five minutes, the relay checks for a beat older than 35 minutes and alerts once until beats resume. Alerting is unarmed until the first beat.
+
 All write bodies are JSON (`Content-Type: application/json`), capped at 16 KiB. HTTPS is required except on loopback. Routes return JSON and `Cache-Control: no-store`; they never redirect. The install key is the authentication capability: anyone holding it can manage that install. Device and activity tokens are lowercase even-length hex, 32–512 characters; session IDs are UTF-8 strings up to 256 characters, encoded as one URL path segment.
 
 | Method | Route | Body |

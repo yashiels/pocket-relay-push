@@ -4,6 +4,8 @@ import { canonicalJson, sha256, type Command, type Device, type NotificationEven
 import { activityTiming, deliveryPolicy, endAlert, type ActivityTiming } from './policy';
 
 export interface Env extends ApnsSecrets {
+  BEAT_TOKEN?: string;
+  DISCORD_WEBHOOK?: string;
   hermex_relay: KVNamespace;
   INSTALLS: DurableObjectNamespace<InstallCoordinator>;
 }

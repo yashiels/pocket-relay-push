@@ -5,6 +5,7 @@
   "compatibility_date": "2026-09-18",
   "account_id": "e321efa4517397f720d450e7951439ae",
   "workers_dev": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
   "kv_namespaces": [
     { "binding": "hermex_relay", "id": "656803147e864ad69f6e9860fc261e58" }
   ],
